@@ -11,7 +11,7 @@
 
 torch>=2.15.0,<3.0
 torchvision>=0.15,<0.23
-diffusers>=0.27,<0.32
+diffusers>=0.43.0,<0.44
 transformers>=4.36,<5.0
 accelerate>=1.15.0,<2.0
 safetensors>=0.4,<0.6
