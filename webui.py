@@ -605,15 +605,20 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/media/"):
             name = unquote(self.path[len("/media/"):])
             base = _state.get("out_dir") or ""
-            p = os.path.join(base, os.path.basename(name))
-            if os.path.exists(p):
-                ctype = ("video/mp4" if p.endswith(".mp4") else
-                         "image/png" if p.endswith(".png") else
-                         "image/jpeg" if p.endswith((".jpg",".jpeg")) else
-                         "application/octet-stream")
-                self._send(200, open(p, "rb").read(), ctype)
-            else:
+            root = os.path.realpath(base) if base else ""
+            if not root:
                 self._send(404, json.dumps({"error": "not found"}))
+                return
+            # 规范化后校验必须落在输出目录内，阻止 ../ 或绝对路径逃逸
+            p = os.path.realpath(os.path.join(root, os.path.basename(name)))
+            if not p.startswith(root + os.sep) or not os.path.exists(p):
+                self._send(404, json.dumps({"error": "not found"}))
+                return
+            ctype = ("video/mp4" if p.endswith(".mp4") else
+                     "image/png" if p.endswith(".png") else
+                     "image/jpeg" if p.endswith((".jpg",".jpeg")) else
+                     "application/octet-stream")
+            self._send(200, open(p, "rb").read(), ctype)
         elif self.path.startswith("/api/download_zip"):
             import zipfile, io
             qs = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
@@ -647,7 +652,12 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
             data = self.rfile.read(length)
             fname = unquote(self.headers.get("X-Filename", "ref.png"))
-            src = os.path.join(UPLOAD_DIR, "ref_" + os.path.basename(fname))
+            # 规范化后校验必须落在上传目录内，阻止文件名逃逸
+            upload_root = os.path.realpath(UPLOAD_DIR)
+            src = os.path.realpath(os.path.join(upload_root, "ref_" + os.path.basename(fname)))
+            if not src.startswith(upload_root + os.sep):
+                self._send(400, json.dumps({"ok": False, "error": "文件名非法"}))
+                return
             with open(src, "wb") as f:
                 f.write(data)
             self._send(200, json.dumps({"ok": True, "path": src}))
@@ -660,7 +670,12 @@ class Handler(BaseHTTPRequestHandler):
             cfg = {"version": "1.0", "created": datetime.now().isoformat(timespec="seconds"),
                    "params": params}
             safe_name = "".join(c for c in name if c.isalnum() or c in "-_") or "config"
-            path = os.path.join(CONFIG_DIR, safe_name + ".json")
+            # 规范化后校验必须落在配置目录内
+            config_root = os.path.realpath(CONFIG_DIR)
+            path = os.path.realpath(os.path.join(config_root, safe_name + ".json"))
+            if not path.startswith(config_root + os.sep):
+                self._send(400, json.dumps({"ok": False, "error": "配置名非法"}))
+                return
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(cfg, f, ensure_ascii=False, indent=2)
             self._send(200, json.dumps({"ok": True, "file": safe_name + ".json"}))
@@ -668,7 +683,12 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
             body = json.loads(self.rfile.read(length) or "{}")
             name = os.path.basename(body.get("name", ""))
-            path = os.path.join(CONFIG_DIR, name)
+            # 规范化后校验必须落在配置目录内
+            config_root = os.path.realpath(CONFIG_DIR)
+            path = os.path.realpath(os.path.join(config_root, name))
+            if not path.startswith(config_root + os.sep):
+                self._send(400, json.dumps({"ok": False, "error": "配置名非法"}))
+                return
             if not os.path.exists(path):
                 self._send(404, json.dumps({"ok": False, "error": "配置不存在"}))
                 return
@@ -690,11 +710,22 @@ class Handler(BaseHTTPRequestHandler):
                 _log_job(job_id, "reject", file=fname, reason=err, http=400)
                 self._send(400, json.dumps({"ok": False, "error": err}))
                 return
-            src = os.path.join(UPLOAD_DIR, os.path.basename(fname))
+            # 规范化后校验上传路径与输出目录均落在各自根目录内
+            upload_root = os.path.realpath(UPLOAD_DIR)
+            src = os.path.realpath(os.path.join(upload_root, os.path.basename(fname)))
+            if not src.startswith(upload_root + os.sep):
+                _log_job(job_id, "reject", file=fname, reason="非法文件名", http=400)
+                self._send(400, json.dumps({"ok": False, "error": "文件名非法"}))
+                return
+            out_root = os.path.realpath(WEB_OUT)
+            out_dir = os.path.realpath(os.path.join(
+                out_root, time.strftime("%Y%m%d_%H%M%S_") + os.path.splitext(os.path.basename(fname))[0]))
+            if not out_dir.startswith(out_root + os.sep):
+                _log_job(job_id, "reject", file=fname, reason="非法输出目录", http=400)
+                self._send(400, json.dumps({"ok": False, "error": "文件名非法"}))
+                return
             with open(src, "wb") as f:
                 f.write(data)
-            out_dir = os.path.join(
-                WEB_OUT, time.strftime("%Y%m%d_%H%M%S_") + os.path.splitext(os.path.basename(fname))[0])
             os.makedirs(out_dir, exist_ok=True)
             if params.get("low_vram"):
                 from vram_manager import vram
