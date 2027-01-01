@@ -7,6 +7,6 @@
 #   numpy 2.4.x / opencv 5.0.x / imageio-ffmpeg 0.6.x / huggingface_hub 1.30.x
 
 numpy>=2.5.4,<3.0
-opencv-python>=4.8,<6.0
+opencv-python>=5.1.0.95,<6.0
 imageio-ffmpeg>=0.8.2,<0.9
 huggingface_hub>=2.8.0,<3.0
